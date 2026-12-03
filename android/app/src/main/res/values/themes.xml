@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fog">#F5F4F9</color>
+    <color name="plum">#332958</color>
+
+    <style name="Theme.LiveHelper" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fog</item>
+        <item name="android:colorAccent">#6043BD</item>
+    </style>
+</resources>

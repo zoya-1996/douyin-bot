@@ -200,6 +200,18 @@ npm run version:bump # 手动 patch 版本 +1（一般无需手动执行）
 
 ---
 
+## Android 版
+
+`android/` 目录是同一套功能的 Android 应用「直播互动助手」：通过无障碍服务在抖音 App 的直播间里做界面操作（点开评论框、输入、发送，双击画面点赞），支持词库随机 / DeepSeek 生成两种评论来源。
+
+```bash
+cd android && ./build-apk.sh   # 产物在 release/live-helper-<版本>-debug.apk
+```
+
+安装、使用和调试说明见 [android/README.md](android/README.md)，交互设计稿见 `doc/android-design.html`。
+
+---
+
 ## 常见问题
 
 **Q：扩展安全吗？**  

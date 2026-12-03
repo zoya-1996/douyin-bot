@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设计稿里的应用标记：四根略微倾斜的声波条，第三根是琥珀色 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M40.6,47.5 L39.2,60.5"
+        android:strokeColor="#DFD3FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M50.9,40.5 L47.9,67.5"
+        android:strokeColor="#DFD3FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M61.3,34 L56.7,74"
+        android:strokeColor="#FFC08B"
+        android:strokeLineCap="round"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M69.9,43.5 L67.7,64.5"
+        android:strokeColor="#DFD3FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6" />
+</vector>

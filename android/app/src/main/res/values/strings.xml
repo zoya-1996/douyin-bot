@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">直播互动助手</string>
+    <string name="accessibility_summary">在抖音直播间内按方案自动评论、点赞</string>
+    <string name="accessibility_description">开启后，直播互动助手会在抖音直播间位于前台时，按你在「方案」里的设置自动点开评论框、输入并发送评论，以及双击画面点赞。本服务只读取抖音窗口的内容；使用「AI 生成」时，会把主播名和最近几条弹幕发送给 DeepSeek 用于生成评论。两个开关都关闭时不会执行任何操作。</string>
+</resources>
