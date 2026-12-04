@@ -49,6 +49,11 @@ enum class Tab(val label: String) {
 
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
+    if (!viewModel.unlocked) {
+        UnlockScreen(viewModel)
+        return
+    }
+
     var tab by rememberSaveable { mutableStateOf(Tab.DESK) }
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 

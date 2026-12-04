@@ -13,6 +13,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.livehelper.app.core.CommentEngine
 import com.livehelper.app.core.DouyinLauncher
+import com.livehelper.app.core.LicenseKey
+import com.livehelper.app.core.LicenseResult
 import com.livehelper.app.core.LikeSpot
 import com.livehelper.app.core.PromptTemplate
 import com.livehelper.app.core.SessionStart
@@ -26,7 +28,10 @@ import com.livehelper.app.data.RuntimeState
 import com.livehelper.app.data.Totals
 import com.livehelper.app.service.AccessibilitySetup
 import com.livehelper.app.service.AudioCaptureService
+import com.livehelper.app.service.KeepAliveService
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 方案页上正在编辑、尚未保存的内容。数字先按文本存，保存时再校验。 */
@@ -117,6 +122,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 方案里的直播间链接改过，还没用它进过抖音。已经停在某个直播间时，只有这种情况才按链接跳走。 */
     var roomLinkChanged by mutableStateOf(false)
         private set
+
+    // ------------------------------------------------------------ 授权密钥
+
+    /** 已通过授权：验证过保存的密钥仍然有效才算。没通过时整个界面被解锁页挡住。 */
+    var unlocked by mutableStateOf(verifyStoredKey())
+        private set
+
+    /** 解锁页上的提示（密钥错了的原因）。 */
+    var unlockNotice by mutableStateOf<String?>(null)
+        private set
+
+    /** 本机设备号，显示在解锁页，用户发给管理者来换取绑定本机的密钥。 */
+    val deviceCode: String = graph.deviceCode
+
+    private fun verifyStoredKey(): Boolean =
+        graph.licenseStore.key.isNotBlank() &&
+            graph.license.check(graph.licenseStore.key, graph.deviceTag) is LicenseResult.Valid
+
+    /** 输入密钥点「进入」。对了就记住并进入，错了把原因显示出来。 */
+    fun submitKey(raw: String) {
+        when (val result = graph.license.check(raw, graph.deviceTag)) {
+            is LicenseResult.Valid -> {
+                graph.licenseStore.key = LicenseKey.normalize(raw)
+                unlockNotice = null
+                unlocked = true
+            }
+            is LicenseResult.Invalid -> unlockNotice = result.reason
+        }
+    }
+
+    fun clearUnlockNotice() {
+        if (unlockNotice != null) unlockNotice = null
+    }
+
+    init {
+        // 互动一打开就挂上常驻通知，免得去了抖音之后本应用在后台被系统暂停。开关只会在这个界面上
+        // 被打开，这时应用在前台，系统才允许启动前台服务；互动关掉后服务会自己退出
+        viewModelScope.launch {
+            runtime.map { it.commentEnabled || it.likeEnabled }.distinctUntilChanged().collect { armed ->
+                if (armed) KeepAliveService.start(getApplication())
+            }
+        }
+    }
 
     // ------------------------------------------------------------ 开始一场
 

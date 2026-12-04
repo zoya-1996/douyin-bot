@@ -23,7 +23,12 @@ class CommentEngine(
     private val speech = SpeechContext(graph.audio, onProblem = { graph.events.system(it) })
     private val gate = RoomGate(
         isReady = driver::isLiveReady,
-        onLongWait = { graph.events.system("自动评论等待中：直播间到前台后继续") },
+        // 等得久了才说：刚点完「开始」、人还在去直播间的路上，那几秒不用提示
+        announceAfterMs = WAIT_NOTICE_MS,
+        onLongWait = {
+            val reason = driver.notReadyReason() ?: "直播间到前台后继续"
+            graph.alert("自动评论等待中：$reason", brief = "评论在等直播间（$reason）")
+        },
     )
     private var job: Job? = null
     private val history = ArrayDeque<String>()
@@ -52,8 +57,15 @@ class CommentEngine(
         }
         delay(Humanizer.humanDelayMs(2000, 4000))
         while (true) {
-            gate.await()
-            runCycle()
+            try {
+                gate.await()
+                runCycle()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 读界面、点按钮都要跨进程，偶尔会抛异常；不能让它把自动评论（甚至整个应用）带停
+                graph.events.system("评论出了点问题（${e.message ?: e.javaClass.simpleName}），等待下一轮")
+            }
             delay(Humanizer.commentIntervalMs(graph.config.state.value.intervalSec))
         }
     }
@@ -65,7 +77,7 @@ class CommentEngine(
             val failure = attemptOnce() ?: return
             attempt++
             if (attempt > MAX_RETRIES) {
-                graph.events.system("评论未发出：$failure，等待下一轮")
+                graph.alert("评论未发出：$failure，等待下一轮", brief = "评论没发出去（$failure）")
                 return
             }
             graph.events.system("评论未发出：$failure（重试 $attempt/$MAX_RETRIES）")
@@ -143,6 +155,7 @@ class CommentEngine(
         private const val MAX_RETRIES = 3
         private const val RETRY_BASE_MS = 3000L
         private const val HISTORY_SIZE = 15
+        private const val WAIT_NOTICE_MS = 15_000L
 
         /** 当前方案不能开始自动评论的原因；可以开始时返回 null。 */
         fun configProblem(config: PlanConfig): String? = when {

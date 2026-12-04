@@ -46,9 +46,35 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
     /** 被点赞点出来的那个弹窗。它还在前台的时候不再点。 */
     private var popupWindowId = -1
 
-    /** 抖音最近一次切到前台的窗口类名，由无障碍事件更新。 */
+    /**
+     * 直播间（[LIVE_ACTIVITY_HINT]）所在的窗口。按窗口记，而不是只看「最近切到前台的是谁」：
+     * 发评论时弹出的输入面板是另一个窗口，面板收起后系统通常不会再报一次「直播间回到前台」，
+     * 只看最近一次的话，发完第一条评论就再也认不出直播间了，评论和点赞会一起停住。
+     */
+    private val liveWindows = LinkedHashSet<Int>()
+
+    /** 上一次点赞没点成的原因，点成了就清空。 */
+    @Volatile
+    private var lastLikeProblem: String? = null
+
+    /** 抖音最近一次切到前台的窗口类名，由 [onWindowState] 更新。 */
     @Volatile
     var lastWindowClass: String = ""
+        private set
+
+    /** 无障碍事件：抖音的某个窗口切到了前台（打开了页面、弹出了面板等）。 */
+    fun onWindowState(windowId: Int, className: String) {
+        lastWindowClass = className
+        if (windowId < 0 || !className.contains(LIVE_ACTIVITY_HINT)) return
+        synchronized(liveWindows) {
+            liveWindows += windowId
+            // 关掉的页面窗口号不会再出现，只留最近几个就够了
+            while (liveWindows.size > MAX_LIVE_WINDOWS) liveWindows.remove(liveWindows.first())
+        }
+    }
+
+    private fun isLiveActivityWindow(root: AccessibilityNodeInfo): Boolean =
+        synchronized(liveWindows) { root.windowId in liveWindows }
 
     /** 正在执行评论 / 点赞手势，此时界面状态是我们自己造成的，监控应当跳过。 */
     val isBusy: Boolean get() = uiLock.isLocked
@@ -71,6 +97,13 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         val root = activeRoot() ?: return false
         return isLiveSurface(root)
     }
+
+    override fun notReadyReason(): String? {
+        val root = activeRoot() ?: return "抖音不在前台"
+        return liveProblem(root)
+    }
+
+    override fun likeProblem(): String? = lastLikeProblem
 
     override fun readRoomInfo(): RoomInfo {
         val root = activeRoot() ?: return RoomInfo()
@@ -165,22 +198,27 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
     }
 
     override suspend fun doubleTapLike(around: LikeSpot.Spot): Boolean =
-        likeAt(
-            around,
-            nextSpot = { previous -> if (previous == null) LikeSpot.fresh(around) else LikeSpot.wander(around, previous) },
-        ) { x, y -> gestures.doubleTap(x, y) }
+        likeAt(around) { screen ->
+            val previous = likeSpot
+            val spot = if (previous == null) LikeSpot.fresh(around) else LikeSpot.wander(around, previous)
+            likeSpot = spot
+            gestures.doubleTap(screen.left + screen.width() * spot.x, screen.top + screen.height() * spot.y)
+        }
 
-    override suspend fun tapLike(first: Boolean, around: LikeSpot.Spot): Boolean =
-        likeAt(
-            around,
-            nextSpot = { previous ->
-                when {
+    override suspend fun tapLikes(first: Boolean, gapsMs: List<Long>, around: LikeSpot.Spot): Boolean =
+        likeAt(around) { screen ->
+            val points = List(gapsMs.size + 1) { index ->
+                val previous = likeSpot
+                val spot = when {
                     previous == null -> LikeSpot.fresh(around)
-                    first -> LikeSpot.wander(around, previous)
+                    first && index == 0 -> LikeSpot.wander(around, previous)
                     else -> LikeSpot.near(around, previous)
                 }
-            },
-        ) { x, y -> gestures.tap(x, y) }
+                likeSpot = spot
+                (screen.left + screen.width() * spot.x) to (screen.top + screen.height() * spot.y)
+            }
+            gestures.taps(points, gapsMs)
+        }
 
     override fun likeOpenedPopup(): Boolean {
         // 锁被占着说明正在发评论，这时换了窗口是我们自己打开的输入面板
@@ -190,28 +228,36 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
     }
 
     /**
-     * 在直播画面上点一下赞。每一下都重新确认：没在发评论、抖音在前台、眼前确实是直播间，
-     * 而且上一下没有点出弹窗。连点到一半人离开了直播间，下一下就会停住，不会点到别的页面上。
+     * 在直播画面上点赞（一次双击，或连点里的一小段）。每次都重新确认：没在发评论、抖音在前台、
+     * 眼前确实是直播间，而且上一次没有点出弹窗。连点到一半人离开了直播间，下一段就会停住，不会点到别的页面上。
+     * 点不成时把原因记在 [likeProblem] 里。
      */
-    private suspend fun likeAt(
-        around: LikeSpot.Spot,
-        nextSpot: (previous: LikeSpot.Spot?) -> LikeSpot.Spot,
-        gesture: suspend (x: Float, y: Float) -> Boolean,
-    ): Boolean {
-        if (!uiLock.tryLock()) return false
+    private suspend fun likeAt(around: LikeSpot.Spot, gesture: suspend (screen: Rect) -> Boolean): Boolean {
+        if (!uiLock.tryLock()) {
+            lastLikeProblem = "正在发评论"
+            return false
+        }
         try {
-            val root = activeRoot() ?: return false
-            // 上一下点出了弹窗，或者那个弹窗还开着：不能再往上点
-            if (windowChangedSinceLike(root) || root.windowId == popupWindowId) return false
-            if (!isLiveSurface(root)) return false
-            val screen = root.screenBounds()
-            if (screen.isEmpty) return false
+            val root = activeRoot()
+            val screen = root?.screenBounds()
+            val problem = when {
+                root == null || screen == null || screen.isEmpty -> "抖音不在前台"
+                // 上一次点出了弹窗，或者那个弹窗还开着：不能再往上点
+                windowChangedSinceLike(root) || popupStillOpen(root) -> "点赞点出的弹窗还开着"
+                else -> liveProblem(root)
+            }
+            if (root == null || screen == null || problem != null) {
+                lastLikeProblem = problem
+                return false
+            }
             likeCenter = around
-            val spot = nextSpot(likeSpot).also { likeSpot = it }
-            val done = gesture(screen.left + screen.width() * spot.x, screen.top + screen.height() * spot.y)
+            val done = gesture(screen)
             if (done) {
                 likedWindowId = root.windowId
                 likedAt = SystemClock.elapsedRealtime()
+                lastLikeProblem = null
+            } else {
+                lastLikeProblem = "手势没有点下去（有人在碰屏幕，或者系统没让点）"
             }
             return done
         } finally {
@@ -227,9 +273,25 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         if (likedAt == 0L || SystemClock.elapsedRealtime() - likedAt > POPUP_WITHIN_MS) return false
         if (root.windowId == likedWindowId) return false
         if (focusedEditable() != null) return false
+        if (isLiveWindow(root)) return false
         popupWindowId = root.windowId
         return true
     }
+
+    /** 眼前还是刚才点出来的那个弹窗。 */
+    private fun popupStillOpen(root: AccessibilityNodeInfo): Boolean {
+        if (root.windowId != popupWindowId) return false
+        // 万一把直播间自己认成了弹窗，这里纠正过来，不然点赞会被永远拦住
+        if (isLiveWindow(root)) {
+            popupWindowId = -1
+            return false
+        }
+        return true
+    }
+
+    /** 这个窗口是直播间本身，不是弹窗：它是直播间页面的窗口，或者上面看得到评论入口。 */
+    private fun isLiveWindow(root: AccessibilityNodeInfo): Boolean =
+        isLiveActivityWindow(root) || findEntry(root, deep = false) != null
 
     override suspend fun sendComment(text: String): SendResult {
         uiLock.lock()
@@ -408,11 +470,18 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         return all
     }
 
-    private fun isLiveSurface(root: AccessibilityNodeInfo): Boolean {
+    private fun isLiveSurface(root: AccessibilityNodeInfo): Boolean = liveProblem(root) == null
+
+    /** 眼前为什么不算可以操作的直播间；可以操作时返回 null。 */
+    private fun liveProblem(root: AccessibilityNodeInfo): String? {
         // 有输入框拿着焦点，说明输入面板开着（可能是用户自己在打字），这时不去碰画面
-        if (focusedEditable() != null) return false
-        val inLiveActivity = lastWindowClass.contains(LIVE_ACTIVITY_HINT)
-        return inLiveActivity || findEntry(root, deep = false) != null
+        if (focusedEditable() != null) return "评论输入框开着"
+        val window = lastWindowClass
+        // 最近切到前台的就是直播间页面（原来的判断，留着：个别系统上事件里的窗口号对不上）
+        if (window.contains(LIVE_ACTIVITY_HINT)) return null
+        if (isLiveActivityWindow(root) || findEntry(root, deep = false) != null) return null
+        val name = window.substringAfterLast('.').ifEmpty { "未知" }
+        return "眼前不是直播间，或者被弹窗挡住了（当前窗口：$name）"
     }
 
     /**
@@ -545,6 +614,7 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
     companion object {
         private const val TAG = "LiveHelper"
         private const val LIVE_ACTIVITY_HINT = "LivePlayActivity"
+        private const val MAX_LIVE_WINDOWS = 8
         private const val PANEL_TIMEOUT_MS = 3500L
         private const val CONFIRM_TIMEOUT_MS = 2500L
 

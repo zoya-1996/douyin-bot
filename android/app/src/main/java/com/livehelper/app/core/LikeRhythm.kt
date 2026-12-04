@@ -12,10 +12,37 @@ sealed interface LikeStep {
 
     /**
      * 快速连点一轮。[gapsMs] 是每一下抬手之后、下一下落指之前的间隔，所以一共点 [taps] 下。
-     * 头两下合起来才是一次双击，之后每一下都算一个赞。
      */
     data class Burst(val gapsMs: List<Long>) : LikeStep {
         val taps: Int get() = gapsMs.size + 1
+
+        /**
+         * 把这一轮切成几小段，每段两下或四下，一段作为一个手势一口气点完。
+         *
+         * 不能一下一下地分开发手势：每发一次之前都要先确认眼前还是直播间，这一来一回要花时间，
+         * 两下之间一旦隔得太久，抖音就不把它们当成连在一起的点击，等于白点。放进同一个手势里，
+         * 间隔由系统按毫秒执行。每段又都是双数、自己就能凑成完整的双击，所以段和段之间慢一点也不要紧。
+         * 段也不能太长：万一点出了弹窗，要到这一段点完才发现得了。
+         */
+        fun runs(random: Random = Random.Default): List<TapRun> {
+            val runs = ArrayList<TapRun>()
+            var done = 0
+            while (done < taps) {
+                val left = taps - done
+                var size = min(left, if (random.nextFloat() < SHORT_RUN_SHARE) 2 else 4)
+                if (left - size == 1) size = left // 不留下落单的一下
+                runs += TapRun(
+                    pauseMs = if (done == 0) 0L else gapsMs[done - 1],
+                    gapsMs = gapsMs.subList(done, done + size - 1).toList(),
+                )
+                done += size
+            }
+            return runs
+        }
+
+        private companion object {
+            const val SHORT_RUN_SHARE = 0.35f
+        }
     }
 
     /** 一下一下地点，每一下是一次双击。[gapsMs] 是每次双击之前等多久。 */
@@ -23,6 +50,13 @@ sealed interface LikeStep {
 
     /** 停一会儿不点。 */
     data class Rest(val ms: Long) : LikeStep
+}
+
+/**
+ * 连点里一口气点下去的一小段。[pauseMs] 是和上一段之间隔多久，[gapsMs] 是这一段里相邻两下之间的间隔。
+ */
+data class TapRun(val pauseMs: Long, val gapsMs: List<Long>) {
+    val taps: Int get() = gapsMs.size + 1
 }
 
 /** 方案里和点赞节奏有关的几项：选的哪种节奏、一下一下点时每分钟几次、连点一轮多少下。 */
@@ -100,7 +134,9 @@ class LikeRhythm(private val random: Random = Random.Default) {
     }
 
     private fun burst(size: IntRange): LikeStep.Burst {
-        val taps = random.nextInt(size.first, size.last + 1)
+        var taps = random.nextInt(size.first, size.last + 1)
+        // 凑成双数：两下才是一次双击，不留落单的一下（单独的一下在连麦画面上会点开资料卡）
+        if (taps % 2 == 1) taps = if (taps < size.last) taps + 1 else max(2, taps - 1)
         val tempo = random.nextInt(75, 126) // 这一轮的基本手速
         val fatigue = random.nextDouble(0.0, 0.35) // 点到最后比开头慢多少
         return LikeStep.Burst(

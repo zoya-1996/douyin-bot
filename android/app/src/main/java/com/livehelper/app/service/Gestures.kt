@@ -32,6 +32,22 @@ internal class Gestures(private val service: AccessibilityService) {
         return dispatch(gesture)
     }
 
+    /**
+     * 一口气连点几下：依次落在 [points] 上，[gapsMs] 是相邻两下之间抬着手的时间。
+     * 整串放在同一个手势里，间隔由系统掐，不受我们这边忙不忙的影响。
+     */
+    suspend fun taps(points: List<Pair<Float, Float>>, gapsMs: List<Long>): Boolean {
+        if (points.isEmpty() || points.size > GestureDescription.getMaxStrokeCount()) return false
+        val builder = GestureDescription.Builder()
+        var startAt = 0L
+        points.forEachIndexed { index, (x, y) ->
+            val duration = Random.nextLong(35, 70)
+            builder.addStroke(press(x, y, startAt, duration))
+            startAt += duration + (gapsMs.getOrNull(index) ?: 0L)
+        }
+        return dispatch(builder.build())
+    }
+
     private fun press(x: Float, y: Float, startAt: Long, duration: Long): GestureDescription.StrokeDescription {
         val px = max(1f, x)
         val py = max(1f, y)

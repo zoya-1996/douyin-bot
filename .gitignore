@@ -4,3 +4,6 @@ node_modules/
 dist/
 release/
 build/key.pem
+# 授权私钥：绝不提交（公钥已内置在 app 源码里）
+tools/license/license-private.key
+tools/license/license-public.key

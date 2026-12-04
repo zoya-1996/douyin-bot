@@ -135,6 +135,38 @@ class LikeBehaviorTest {
     }
 
     @Test
+    fun `a burst is tapped out in short runs that each make whole double-taps`() {
+        val random = Random(21)
+        val bursts = mixedRuns.flatten().filterIsInstance<LikeStep.Burst>()
+        for (burst in bursts) {
+            assertEquals("一轮点双数下，不留落单的一下", 0, burst.taps % 2)
+            val runs = burst.runs(random)
+            assertTrue("每段两下或四下：${runs.map { it.taps }}", runs.all { it.taps == 2 || it.taps == 4 })
+            assertEquals(burst.taps, runs.sumOf { it.taps })
+            assertEquals(0L, runs.first().pauseMs)
+            // 切完之后间隔一个不多一个不少，顺序也不变
+            val rebuilt = runs.flatMapIndexed { index, run ->
+                (if (index == 0) emptyList() else listOf(run.pauseMs)) + run.gapsMs
+            }
+            assertEquals(burst.gapsMs, rebuilt)
+            // 一段就是一个手势，要远远短于手势的超时（2.5 秒）；按下最长按 70 毫秒算
+            assertTrue(runs.all { it.gapsMs.sum() + it.taps * 70 < 1_500 })
+        }
+        assertTrue("两下的和四下的都有", bursts.flatMap { it.runs(random) }.map { it.taps }.toSet() == setOf(2, 4))
+
+        // 方案里只能填出单数时（比如 51–51），也不点落单的一下
+        val forced = steps(seed = 4, count = 200, pace(burstMin = 51, burstMax = 51)).filterIsInstance<LikeStep.Burst>()
+        assertTrue(forced.isNotEmpty() && forced.all { it.taps == 50 })
+        // 就算拿到一轮单数的，最后一段也会并成三下或五下
+        val odd = LikeStep.Burst(List(8) { 100L })
+        repeat(50) {
+            val runs = odd.runs(random)
+            assertEquals(9, runs.sumOf { it.taps })
+            assertTrue(runs.all { it.taps >= 2 })
+        }
+    }
+
+    @Test
     fun `bursts are not machine-regular`() {
         val bursts = mixedRuns.flatten().filterIsInstance<LikeStep.Burst>()
         for (burst in bursts) {

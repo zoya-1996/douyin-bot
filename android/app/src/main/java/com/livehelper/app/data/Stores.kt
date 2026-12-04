@@ -100,6 +100,39 @@ class ConfigStore(context: Context) {
     }
 }
 
+/**
+ * 「互动正开着」的记号，落盘保存。正常关掉互动时会清掉；应用被系统关掉（或闪退）时来不及清，
+ * 下次启动看到它还在，就知道上一场是被打断的，而不是自己结束的。
+ */
+class SessionMark(context: Context) {
+    private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+
+    var armed: Boolean
+        get() = prefs.getBoolean(KEY_ARMED, false)
+        set(value) {
+            if (value != armed) prefs.edit().putBoolean(KEY_ARMED, value).apply()
+        }
+
+    private companion object {
+        const val KEY_ARMED = "armed"
+    }
+}
+
+/** 已验证通过的授权密钥，落盘保存，下次打开不用再输。 */
+class LicenseStore(context: Context) {
+    private val prefs = context.getSharedPreferences("license", Context.MODE_PRIVATE)
+
+    var key: String
+        get() = prefs.getString(KEY_LICENSE, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_LICENSE, value).apply() }
+
+    fun clear() = prefs.edit().remove(KEY_LICENSE).apply()
+
+    private companion object {
+        const val KEY_LICENSE = "key"
+    }
+}
+
 class StatsStore(context: Context, scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("stats", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(

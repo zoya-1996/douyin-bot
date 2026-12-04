@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
+    <!-- 互动开着时挂一条常驻通知，免得应用退到后台后被系统暂停或关掉（见 KeepAliveService） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- 可选：用 adb 授予后可在应用内一键开启无障碍服务；普通安装时不会被授予 -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -58,6 +62,15 @@
             android:name=".service.AudioCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <service
+            android:name=".service.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="互动进行期间保持无障碍服务所在的进程不被后台管理暂停" />
+        </service>
     </application>
 
 </manifest>
