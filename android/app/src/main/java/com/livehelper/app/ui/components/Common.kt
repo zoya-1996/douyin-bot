@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -185,6 +185,24 @@ fun LhSwitch(
     }
 }
 
+/** 一排里选一个的小圆角按钮。 */
+@Composable
+fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val active = Color(0xFF46395D)
+    Box(
+        modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (selected) active else Color.White)
+            .border(1.dp, if (selected) active else Palette.Line, shape)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 12.sp, color = if (selected) Color.White else Palette.Ink, maxLines = 1)
+    }
+}
+
 /** 主按钮（紫底）。 */
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -314,15 +332,14 @@ fun NumberInput(
     )
 }
 
-/** 单行省略的灰色说明文字。 */
+/** 灰色的小号说明文字。 */
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier, color: Color = Palette.Muted) {
     Text(
         text,
         fontSize = 12.sp,
+        lineHeight = 18.sp,
         color = color,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }

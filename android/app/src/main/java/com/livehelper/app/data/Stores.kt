@@ -45,7 +45,14 @@ class ConfigStore(context: Context) {
             .putString(KEY_API_KEY, config.apiKey)
             .putInt(KEY_LIKE_MIN, config.likeMin)
             .putInt(KEY_LIKE_MAX, config.likeMax)
+            .putBoolean(KEY_AUTO_LIKE, config.autoLike)
+            .putString(KEY_LIKE_STYLE, config.likeStyle.name)
+            .putInt(KEY_BURST_MIN, config.burstMin)
+            .putInt(KEY_BURST_MAX, config.burstMax)
+            .putFloat(KEY_LIKE_X, config.likeX)
+            .putFloat(KEY_LIKE_Y, config.likeY)
             .putString(KEY_ROOM_LINK, config.roomLink)
+            .putBoolean(KEY_AUDIO_CONTEXT, config.audioContext)
             .apply()
         _state.value = config
     }
@@ -62,7 +69,15 @@ class ConfigStore(context: Context) {
             apiKey = prefs.getString(KEY_API_KEY, null) ?: defaults.apiKey,
             likeMin = prefs.getInt(KEY_LIKE_MIN, defaults.likeMin),
             likeMax = prefs.getInt(KEY_LIKE_MAX, defaults.likeMax),
+            autoLike = prefs.getBoolean(KEY_AUTO_LIKE, defaults.autoLike),
+            likeStyle = runCatching { LikeStyle.valueOf(prefs.getString(KEY_LIKE_STYLE, null) ?: "") }
+                .getOrDefault(defaults.likeStyle),
+            burstMin = prefs.getInt(KEY_BURST_MIN, defaults.burstMin),
+            burstMax = prefs.getInt(KEY_BURST_MAX, defaults.burstMax),
+            likeX = prefs.getFloat(KEY_LIKE_X, defaults.likeX),
+            likeY = prefs.getFloat(KEY_LIKE_Y, defaults.likeY),
             roomLink = prefs.getString(KEY_ROOM_LINK, null) ?: defaults.roomLink,
+            audioContext = prefs.getBoolean(KEY_AUDIO_CONTEXT, defaults.audioContext),
         )
     }
 
@@ -74,7 +89,14 @@ class ConfigStore(context: Context) {
         const val KEY_API_KEY = "apiKey"
         const val KEY_LIKE_MIN = "likeMin"
         const val KEY_LIKE_MAX = "likeMax"
+        const val KEY_AUTO_LIKE = "autoLike"
+        const val KEY_LIKE_STYLE = "likeStyle"
+        const val KEY_BURST_MIN = "burstMin"
+        const val KEY_BURST_MAX = "burstMax"
+        const val KEY_LIKE_X = "likeX"
+        const val KEY_LIKE_Y = "likeY"
         const val KEY_ROOM_LINK = "roomLink"
+        const val KEY_AUDIO_CONTEXT = "audioContext"
     }
 }
 

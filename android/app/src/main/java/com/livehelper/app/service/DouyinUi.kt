@@ -12,13 +12,13 @@ import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import com.livehelper.app.core.DouyinLauncher
 import com.livehelper.app.core.Humanizer
+import com.livehelper.app.core.LikeSpot
 import com.livehelper.app.core.LiveDriver
 import com.livehelper.app.core.SendResult
 import com.livehelper.app.data.RoomInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlin.math.abs
-import kotlin.random.Random
 
 /**
  * 抖音直播间里的全部界面操作。
@@ -32,6 +32,19 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
     private val gestures = Gestures(service)
     private val uiLock = Mutex()
     private var lastDumpAt = 0L
+
+    /** 上一次点赞落在哪。下一次落在它附近：人点赞时手指不会满屏幕乱跳。 */
+    private var likeSpot: LikeSpot.Spot? = null
+
+    /** 方案里选的点赞位置（最近一次点赞时用的）。别的需要「点一下画面」的地方也落在这一带。 */
+    private var likeCenter: LikeSpot.Spot = LikeSpot.DEFAULT
+
+    /** 上一次点赞是在哪个窗口上、什么时候点的，用来发现「这一下点出了弹窗」。 */
+    private var likedWindowId = -1
+    private var likedAt = 0L
+
+    /** 被点赞点出来的那个弹窗。它还在前台的时候不再点。 */
+    private var popupWindowId = -1
 
     /** 抖音最近一次切到前台的窗口类名，由无障碍事件更新。 */
     @Volatile
@@ -70,6 +83,7 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         val chatBottom = screen.top + screen.height() * 0.90f
         val chatLeftMax = screen.left + screen.width() * 0.25f
 
+        val card = findProductCard(root, screen)
         var host = ""
         var hostRect: Rect? = null
         val chat = ArrayList<Pair<Int, String>>()
@@ -87,7 +101,8 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
                 } else if (
                     rect.exactCenterY() > chatTop && rect.exactCenterY() < chatBottom &&
                     rect.left < chatLeftMax && text.length in 2..80 &&
-                    ENTRY_KEYWORDS.none { text.contains(it) }
+                    ENTRY_KEYWORDS.none { text.contains(it) } &&
+                    card?.rect?.contains(rect) != true
                 ) {
                     chat += rect.top to text.replace('\n', ' ').take(80)
                 }
@@ -95,23 +110,125 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
             false
         }
         val recent = chat.sortedBy { it.first }.map { it.second }.distinct().takeLast(12)
-        return RoomInfo(host = host, recentChat = recent)
+        return RoomInfo(host = host, recentChat = recent, product = card?.text.orEmpty())
     }
 
-    override suspend fun doubleTapLike(): Boolean {
+    private class ProductCard(val rect: Rect, val text: String)
+
+    /**
+     * 带货直播间里标着「讲解中」的商品小卡片。从这个标记往上找包住整张卡片的容器，
+     * 再从卡片里取最长的一行当标题、带 ¥ 的当价格。
+     */
+    private fun findProductCard(root: AccessibilityNodeInfo, screen: Rect): ProductCard? {
+        val marker = PRODUCT_MARKERS.asSequence()
+            .flatMap { keyword -> root.findByText(keyword).asSequence() }
+            .firstOrNull { node ->
+                node.isVisibleToUser && node.labels().any { label ->
+                    label.length <= 8 && PRODUCT_MARKERS.any { label.contains(it) }
+                }
+            } ?: return null
+
+        var container = marker
+        var cursor = marker.parent
+        var depth = 0
+        while (cursor != null && depth < 5) {
+            val rect = cursor.screenBounds()
+            if (rect.width() > screen.width() * 0.7f || rect.height() > screen.height() * 0.35f) break
+            container = cursor
+            cursor = cursor.parent
+            depth++
+        }
+
+        val texts = ArrayList<String>()
+        container.forEachNode(limit = 80) { node ->
+            if (node.isVisibleToUser) texts += node.labels().map { it.replace('\n', ' ') }
+            false
+        }
+        val price = PRICE_PATTERN.find(texts.joinToString(" "))?.value?.replace(" ", "")
+        val title = texts.asSequence()
+            .filter { text ->
+                text.length >= 4 &&
+                    !text.contains('¥') && !text.contains('￥') &&
+                    !NUMBER_LIKE.matches(text) &&
+                    PRODUCT_MARKERS.none { text.contains(it) } &&
+                    PRODUCT_NOISE.none { text.contains(it) }
+            }
+            .maxByOrNull { it.length }
+            .orEmpty()
+            .take(40)
+        val text = when {
+            title.isEmpty() -> ""
+            price == null -> title
+            else -> "$title（$price）"
+        }
+        return ProductCard(container.screenBounds(), text)
+    }
+
+    override suspend fun doubleTapLike(around: LikeSpot.Spot): Boolean =
+        likeAt(
+            around,
+            nextSpot = { previous -> if (previous == null) LikeSpot.fresh(around) else LikeSpot.wander(around, previous) },
+        ) { x, y -> gestures.doubleTap(x, y) }
+
+    override suspend fun tapLike(first: Boolean, around: LikeSpot.Spot): Boolean =
+        likeAt(
+            around,
+            nextSpot = { previous ->
+                when {
+                    previous == null -> LikeSpot.fresh(around)
+                    first -> LikeSpot.wander(around, previous)
+                    else -> LikeSpot.near(around, previous)
+                }
+            },
+        ) { x, y -> gestures.tap(x, y) }
+
+    override fun likeOpenedPopup(): Boolean {
+        // 锁被占着说明正在发评论，这时换了窗口是我们自己打开的输入面板
+        if (uiLock.isLocked) return false
+        val root = activeRoot() ?: return false
+        return windowChangedSinceLike(root)
+    }
+
+    /**
+     * 在直播画面上点一下赞。每一下都重新确认：没在发评论、抖音在前台、眼前确实是直播间，
+     * 而且上一下没有点出弹窗。连点到一半人离开了直播间，下一下就会停住，不会点到别的页面上。
+     */
+    private suspend fun likeAt(
+        around: LikeSpot.Spot,
+        nextSpot: (previous: LikeSpot.Spot?) -> LikeSpot.Spot,
+        gesture: suspend (x: Float, y: Float) -> Boolean,
+    ): Boolean {
         if (!uiLock.tryLock()) return false
         try {
             val root = activeRoot() ?: return false
+            // 上一下点出了弹窗，或者那个弹窗还开着：不能再往上点
+            if (windowChangedSinceLike(root) || root.windowId == popupWindowId) return false
             if (!isLiveSurface(root)) return false
             val screen = root.screenBounds()
             if (screen.isEmpty) return false
-            // 画面中上部：避开顶部主播栏、右侧挂件和下方弹幕区
-            val x = screen.left + screen.width() * (0.30f + Random.nextFloat() * 0.40f)
-            val y = screen.top + screen.height() * (0.22f + Random.nextFloat() * 0.20f)
-            return gestures.doubleTap(x, y)
+            likeCenter = around
+            val spot = nextSpot(likeSpot).also { likeSpot = it }
+            val done = gesture(screen.left + screen.width() * spot.x, screen.top + screen.height() * spot.y)
+            if (done) {
+                likedWindowId = root.windowId
+                likedAt = SystemClock.elapsedRealtime()
+            }
+            return done
         } finally {
             uiLock.unlock()
         }
+    }
+
+    /**
+     * 刚点完赞，前台就换成了抖音的另一个窗口：是那一下点出来的弹窗。
+     * 只认点完之后很短的一段时间，免得把用户自己随后打开的面板也算进来；有输入框拿着焦点的不算。
+     */
+    private fun windowChangedSinceLike(root: AccessibilityNodeInfo): Boolean {
+        if (likedAt == 0L || SystemClock.elapsedRealtime() - likedAt > POPUP_WITHIN_MS) return false
+        if (root.windowId == likedWindowId) return false
+        if (focusedEditable() != null) return false
+        popupWindowId = root.windowId
+        return true
     }
 
     override suspend fun sendComment(text: String): SendResult {
@@ -253,10 +370,9 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         if (focusedEditable() == null) return
         val screen = activeRoot()?.screenBounds()
         if (screen != null && !screen.isEmpty) {
-            gestures.tap(
-                screen.left + screen.width() * (0.40f + Random.nextFloat() * 0.20f),
-                screen.top + screen.height() * (0.24f + Random.nextFloat() * 0.08f),
-            )
+            // 和点赞落在同一带：连麦时点到别人的画面会弹出对方的资料卡
+            val spot = LikeSpot.fresh(likeCenter)
+            gestures.tap(screen.left + screen.width() * spot.x, screen.top + screen.height() * spot.y)
             delay(450)
         }
         // 返回键在直播间里等于退出，所以按之前再确认一次面板确实还开着
@@ -431,12 +547,18 @@ class DouyinUi(private val service: AccessibilityService) : LiveDriver {
         private const val LIVE_ACTIVITY_HINT = "LivePlayActivity"
         private const val PANEL_TIMEOUT_MS = 3500L
         private const val CONFIRM_TIMEOUT_MS = 2500L
+
+        /** 点完赞之后这么长时间内换了窗口，才算是那一下点出来的。 */
+        private const val POPUP_WITHIN_MS = 1200L
         private const val ENTRY_MAX_LENGTH = 16
 
         /** 直播间底部评论入口上可能出现的文字。 */
         private val ENTRY_KEYWORDS = listOf("说点什么", "说点啥", "聊点什么", "和主播聊", "跟主播聊", "发条评论", "发个评论")
         private val SEND_LABELS = setOf("发送", "发 送", "发送评论", "Send")
         private val ENDED_MARKERS = listOf("直播已结束", "直播已经结束")
+        private val PRODUCT_MARKERS = listOf("讲解中", "正在讲解")
+        private val PRODUCT_NOISE = listOf("购买", "抢购", "去看看", "已售", "库存", "优惠券", "券后", "到手")
+        private val PRICE_PATTERN = Regex("[¥￥]\\s*\\d+(?:\\.\\d+)?")
 
         private val NUMBER_LIKE = Regex("^[\\d.,:+\\s]+[万亿wWkK+人]*$")
         private val HOST_NOISE = listOf(

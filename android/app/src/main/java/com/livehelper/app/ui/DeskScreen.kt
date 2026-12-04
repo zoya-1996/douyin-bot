@@ -1,8 +1,5 @@
 package com.livehelper.app.ui
 
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -50,7 +47,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.livehelper.app.core.SessionStart
+import com.livehelper.app.service.AccessibilitySetup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livehelper.app.data.EventKind
 import com.livehelper.app.data.RoomPhase
@@ -62,11 +62,8 @@ import com.livehelper.app.ui.components.ChatIcon
 import com.livehelper.app.ui.components.HeartIcon
 import com.livehelper.app.ui.components.InfoIcon
 import com.livehelper.app.ui.components.LhSwitch
-import com.livehelper.app.ui.components.LhTextField
 import com.livehelper.app.ui.components.PageHead
 import com.livehelper.app.ui.components.PillButton
-import com.livehelper.app.ui.components.PrimaryButton
-import com.livehelper.app.ui.components.SecondaryButton
 import com.livehelper.app.ui.components.SectionLabel
 import com.livehelper.app.ui.theme.Palette
 import java.text.SimpleDateFormat
@@ -80,8 +77,22 @@ fun DeskScreen(viewModel: MainViewModel, onOpenTab: (Tab) -> Unit) {
     val runtime by viewModel.runtime.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val events by viewModel.events.collectAsStateWithLifecycle()
+    val listening by viewModel.listening.collectAsStateWithLifecycle()
+    val audioSilent by viewModel.audioSilent.collectAsStateWithLifecycle()
+    // 方案里开了「结合主播语音」时，打开自动评论前先请用户授权收听直播声音
+    val requestCapture = rememberCaptureRequester(
+        onGranted = viewModel::enableCommentWithAudio,
+        onDenied = viewModel::enableCommentWithoutAudio,
+    )
+    // 「开始」：和方案页的「保存并开始」是同一套动作，只是不用先保存
+    val start = rememberSessionStarter(viewModel, Tab.DESK)
     val context = LocalContext.current
-    var showEnterDialog by rememberSaveable { mutableStateOf(false) }
+    var showGuide by rememberSaveable { mutableStateOf(false) }
+    // 从系统设置回来时重新查一次：开关开着但服务没连上，多半是被系统清理了
+    var enabledInSettings by remember { mutableStateOf(AccessibilitySetup.isEnabledInSettings(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        enabledInSettings = AccessibilitySetup.isEnabledInSettings(context)
+    }
 
     val phase = runtime.phase
     val lastComment = remember(events) { events.firstOrNull { it.kind == EventKind.COMMENT } }
@@ -128,52 +139,92 @@ fun DeskScreen(viewModel: MainViewModel, onOpenTab: (Tab) -> Unit) {
         )
 
         when (phase) {
-            RoomPhase.NO_SERVICE -> SetupCard(
-                title = "开启无障碍服务",
-                hint = "用于在直播间内点击、输入和点赞",
-                action = "去开启",
-                onAction = { openAccessibilitySettings(context) },
-            )
-            RoomPhase.WAITING -> SetupCard(
-                title = "进入直播间",
-                hint = "打开抖音，进入要互动的直播间",
-                action = "打开抖音",
-                onAction = { showEnterDialog = true },
-            )
-            RoomPhase.BACKGROUND -> SetupCard(
-                title = "返回直播间",
-                hint = "直播间回到前台后才会继续评论和点赞",
-                action = "返回抖音",
-                onAction = viewModel::returnToDouyin,
-            )
+            RoomPhase.NO_SERVICE -> if (enabledInSettings) {
+                SetupCard(
+                    title = "服务已开启但没有运行",
+                    hint = "多半是被系统清理了，把开关关掉再重新打开一次",
+                    action = "去处理",
+                    onAction = { showGuide = true },
+                )
+            } else {
+                SetupCard(
+                    title = "开启无障碍服务",
+                    hint = "用于在直播间内点击、输入和点赞",
+                    action = "去开启",
+                    onAction = { showGuide = true },
+                )
+            }
+            RoomPhase.WAITING, RoomPhase.BACKGROUND -> when {
+                // 两个开关都关着：一键按方案开始
+                !runtime.commentEnabled && !runtime.likeEnabled -> SetupCard(
+                    title = "开始互动",
+                    hint = SessionStart.describe(
+                        autoLike = config.autoLike,
+                        jumpsToLink = SessionStart.jumpsToLink(
+                            roomLink = config.roomLink,
+                            inRoom = runtime.roomAttached,
+                            linkJustChanged = viewModel.roomLinkChanged,
+                        ),
+                        inRoom = runtime.roomAttached,
+                    ),
+                    action = "开始",
+                    onAction = start,
+                )
+                // 互动已经开着（刚点过开始，或者手动开了开关），只差人回到直播间：开关保持原样
+                phase == RoomPhase.WAITING -> SetupCard(
+                    title = "进入直播间",
+                    hint = "互动已开启，进入抖音直播间后自动开始",
+                    action = "打开抖音",
+                    onAction = viewModel::openDouyin,
+                )
+                else -> SetupCard(
+                    title = "返回直播间",
+                    hint = "直播间回到前台后才会继续评论和点赞",
+                    action = "返回抖音",
+                    onAction = viewModel::returnToDouyin,
+                )
+            }
             RoomPhase.LIVE -> Unit
         }
 
-        SectionLabel("互动控制", action = "编辑方案 ›") { onOpenTab(Tab.PLAN) }
+        // 这里的「开始」和开关用的都是保存过的方案；方案页改了没保存的话，在这里提醒一下
+        val unsavedPlan = viewModel.draft != PlanDraft.from(config)
+        SectionLabel("互动控制", action = if (unsavedPlan) "方案有修改未保存 ›" else "编辑方案 ›") {
+            onOpenTab(Tab.PLAN)
+        }
         CardBox {
             ControlRow(
                 title = "自动评论",
-                description = if (runtime.generating) {
-                    "AI 生成中…"
-                } else {
-                    "${config.mode.label} · ${config.intervalSec} 秒/条"
+                description = when {
+                    runtime.generating -> "AI 生成中…"
+                    listening && audioSilent -> "${config.mode.label} · ${config.intervalSec} 秒/条 · 没录到直播声音"
+                    listening -> "${config.mode.label} · ${config.intervalSec} 秒/条 · 参考主播语音"
+                    else -> "${config.mode.label} · ${config.intervalSec} 秒/条"
                 },
                 iconBackground = Color(0xFFEFEBFC),
                 icon = { ChatIcon(Palette.Purple) },
                 checked = runtime.commentEnabled,
-                onCheckedChange = viewModel::setCommentEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && viewModel.needsAudioConsent()) {
+                        requestCapture()
+                    } else {
+                        viewModel.setCommentEnabled(enabled)
+                    }
+                },
             )
             CardDivider()
             ControlRow(
                 title = "自动点赞",
-                description = "${config.likeMin}–${config.likeMax} 次/分",
+                description = "${config.likeStyle.label} · ${config.likeMin}–${config.likeMax} 次/分",
                 iconBackground = Color(0xFFFCEDE5),
                 icon = { HeartIcon(Palette.Coral) },
                 checked = runtime.likeEnabled,
                 onCheckedChange = viewModel::setLikeEnabled,
             )
         }
-        viewModel.deskNotice?.let { notice ->
+        // 「已开启…」这类提示只在开关开着时成立；开关被自动关掉（直播结束、太久没回直播间）之后不再显示
+        val armed = runtime.commentEnabled || runtime.likeEnabled
+        viewModel.deskNotice?.takeIf { it.isError || armed }?.let { notice ->
             Text(
                 notice.text,
                 fontSize = 12.sp,
@@ -193,14 +244,11 @@ fun DeskScreen(viewModel: MainViewModel, onOpenTab: (Tab) -> Unit) {
         )
     }
 
-    if (showEnterDialog) {
-        EnterRoomDialog(
-            initial = config.roomLink,
-            onDismiss = { showEnterDialog = false },
-            onConfirm = { link ->
-                showEnterDialog = false
-                viewModel.openDouyin(link)
-            },
+    if (showGuide && phase == RoomPhase.NO_SERVICE) {
+        AccessibilityGuideDialog(
+            viewModel = viewModel,
+            enabledButIdle = enabledInSettings,
+            onDismiss = { showGuide = false },
         )
     }
 }
@@ -208,14 +256,6 @@ fun DeskScreen(viewModel: MainViewModel, onOpenTab: (Tab) -> Unit) {
 private val clockFormat = SimpleDateFormat("HH:mm", Locale.US)
 
 internal fun clockTime(millis: Long): String = synchronized(clockFormat) { clockFormat.format(Date(millis)) }
-
-private fun openAccessibilitySettings(context: Context) {
-    runCatching {
-        context.startActivity(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-    }
-}
 
 /** 顶部的深紫色直播卡片：状态、直播间名、本场评论 / 点赞数。 */
 @Composable
@@ -477,46 +517,6 @@ private fun LastCommentCard(text: String, time: String, placeholder: Boolean) {
                 color = Palette.Muted,
                 modifier = Modifier.padding(top = 4.dp),
             )
-        }
-    }
-}
-
-/** 「打开抖音」前的小弹窗：可选填直播间链接，直接跳进去。 */
-@Composable
-private fun EnterRoomDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var link by rememberSaveable { mutableStateOf(initial) }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(Palette.Fog)
-                .padding(18.dp),
-        ) {
-            Text("进入直播间", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "粘贴直播间的分享链接或房间号，可以直接跳进去；留空则只打开抖音，由你自己进入直播间。进入后会自动接入。",
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                color = Palette.Muted,
-                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
-            )
-            LhTextField(
-                value = link,
-                onValueChange = { link = it },
-                placeholder = "https://v.douyin.com/…（可留空）",
-                minHeight = 64.dp,
-                fontSize = 13.sp,
-            )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SecondaryButton("取消", Modifier.weight(1f), onDismiss)
-                PrimaryButton("打开抖音", Modifier.weight(1f)) { onConfirm(link) }
-            }
         }
     }
 }

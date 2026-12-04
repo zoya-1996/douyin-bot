@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import com.livehelper.app.MainActivity
 import com.livehelper.app.core.CommentEngine
 import com.livehelper.app.core.DouyinLauncher
+import com.livehelper.app.core.IdleOff
 import com.livehelper.app.core.LikeEngine
 import com.livehelper.app.data.AppGraph
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +22,7 @@ import java.util.Locale
 
 /**
  * 无障碍服务：负责盯住抖音直播间、并在里面执行评论和点赞。
- * 两个开关在工作台上控制，这里只是照着开关启停引擎。
+ * 两个开关由界面控制（点「开始」，或工作台上手动开关），这里只是照着开关启停引擎。
  */
 class LiveAccessibilityService : AccessibilityService() {
 
@@ -37,6 +39,7 @@ class LiveAccessibilityService : AccessibilityService() {
 
         graph.runtime.update { it.copy(serviceConnected = true) }
         graph.events.system("无障碍服务已连接")
+        returnToAppIfSetupPending(graph)
 
         scope.launch {
             graph.runtime.state.map { it.commentEnabled }.distinctUntilChanged().collect { enabled ->
@@ -49,6 +52,19 @@ class LiveAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch { watchRoom(graph, ui) }
+    }
+
+    /** 用户是从本应用跳去设置开的服务：开好后直接把本应用带回前台，省得再手动切回来。 */
+    private fun returnToAppIfSetupPending(graph: AppGraph) {
+        val since = graph.awaitingServiceSince
+        if (since == 0L || SystemClock.elapsedRealtime() - since > RETURN_WINDOW_MS) return
+        graph.awaitingServiceSince = 0L
+        runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -98,6 +114,7 @@ class LiveAccessibilityService : AccessibilityService() {
         var lastLiveAt = 0L
         var probeTick = 0
         var pendingHost = ""
+        val idle = IdleOff()
 
         while (true) {
             delay(WATCH_INTERVAL_MS)
@@ -106,6 +123,10 @@ class LiveAccessibilityService : AccessibilityService() {
             val snapshot = ui.snapshot()
             val now = SystemClock.elapsedRealtime()
             val before = graph.runtime.state.value
+
+            if (idle.shouldTurnOff(now, before.commentEnabled || before.likeEnabled, snapshot.liveReady)) {
+                turnOffIdle(graph)
+            }
 
             if (snapshot.liveReady) {
                 missesInDouyin = 0
@@ -167,6 +188,14 @@ class LiveAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** 开着互动却太久没回直播间：这一场当作已经结束，把开关关掉。接入状态和本场数字不动。 */
+    private fun turnOffIdle(graph: AppGraph) {
+        graph.events.system(
+            "已经 ${IdleOff.LIMIT_MINUTES} 分钟没有回到直播间，互动已自动关闭；要继续的话再点一次「开始」",
+        )
+        graph.runtime.update { it.copy(commentEnabled = false, likeEnabled = false, generating = false) }
+    }
+
     private fun endSession(graph: AppGraph) {
         val state = graph.runtime.state.value
         val elapsed: Long = if (state.sessionStartedAt > 0L) {
@@ -194,5 +223,6 @@ class LiveAccessibilityService : AccessibilityService() {
         const val SESSION_GAP_MS = 5 * 60_000L
         const val DETACH_AFTER_MISSES = 8
         const val HOST_PROBE_EVERY = 5
+        const val RETURN_WINDOW_MS = 5 * 60_000L
     }
 }

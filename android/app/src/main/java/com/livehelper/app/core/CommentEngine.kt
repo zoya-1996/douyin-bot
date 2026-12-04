@@ -20,9 +20,15 @@ class CommentEngine(
     private val driver: LiveDriver,
     private val ai: DeepSeekClient = DeepSeekClient(),
 ) {
+    private val speech = SpeechContext(graph.audio, onProblem = { graph.events.system(it) })
+    private val gate = RoomGate(
+        isReady = driver::isLiveReady,
+        onLongWait = { graph.events.system("自动评论等待中：直播间到前台后继续") },
+    )
     private var job: Job? = null
     private val history = ArrayDeque<String>()
     private var lastComment = ""
+    private var lastProduct = ""
 
     @Synchronized
     fun start() {
@@ -46,7 +52,7 @@ class CommentEngine(
         }
         delay(Humanizer.humanDelayMs(2000, 4000))
         while (true) {
-            awaitLiveRoom()
+            gate.await()
             runCycle()
             delay(Humanizer.commentIntervalMs(graph.config.state.value.intervalSec))
         }
@@ -64,7 +70,7 @@ class CommentEngine(
             }
             graph.events.system("评论未发出：$failure（重试 $attempt/$MAX_RETRIES）")
             delay(RETRY_BASE_MS * attempt)
-            awaitLiveRoom()
+            gate.await()
         }
     }
 
@@ -77,7 +83,12 @@ class CommentEngine(
                 if (config.apiKey.isBlank()) return "未配置 API Key"
                 graph.runtime.update { it.copy(generating = true) }
                 try {
-                    ai.generate(config.apiKey, config.prompt, driver.readRoomInfo(), history.toList())
+                    val heard = if (config.wantsSpeech) speech.recent(config.apiKey) else ""
+                    val room = driver.readRoomInfo().copy(speech = heard)
+                    noteProduct(room.product)
+                    val comment = ai.generate(config.apiKey, config.prompt, room, history.toList())
+                    if (heard.isNotEmpty()) graph.events.system("参考了主播语音：「${heard.takeLast(30)}」")
+                    comment
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -87,6 +98,9 @@ class CommentEngine(
                 }
             }
         }
+        // 生成要花几秒（语音识别 + AI），这期间人可能已经离开直播间：发之前再确认一次，
+        // 不然这条会被发到当时正开着的别的页面上
+        if (!driver.isLiveReady()) return "直播间不在前台"
         return when (val result = driver.sendComment(text)) {
             SendResult.Sent -> {
                 onSent(text)
@@ -94,6 +108,13 @@ class CommentEngine(
             }
             is SendResult.Failed -> result.reason
         }
+    }
+
+    /** 讲解的商品换了就记一笔，方便在记录页确认卡片读得对不对。 */
+    private fun noteProduct(product: String) {
+        if (product.isEmpty() || product == lastProduct) return
+        lastProduct = product
+        graph.events.system("识别到讲解商品：$product")
     }
 
     private fun onSent(text: String) {
@@ -118,25 +139,10 @@ class CommentEngine(
         return pick
     }
 
-    private suspend fun awaitLiveRoom() {
-        var waited = 0L
-        var announced = false
-        while (!driver.isLiveReady()) {
-            if (!announced && waited >= ANNOUNCE_WAIT_MS) {
-                graph.events.system("自动评论等待中：回到抖音直播间后继续")
-                announced = true
-            }
-            delay(READY_POLL_MS)
-            waited += READY_POLL_MS
-        }
-    }
-
     companion object {
         private const val MAX_RETRIES = 3
         private const val RETRY_BASE_MS = 3000L
         private const val HISTORY_SIZE = 15
-        private const val READY_POLL_MS = 1500L
-        private const val ANNOUNCE_WAIT_MS = 4500L
 
         /** 当前方案不能开始自动评论的原因；可以开始时返回 null。 */
         fun configProblem(config: PlanConfig): String? = when {

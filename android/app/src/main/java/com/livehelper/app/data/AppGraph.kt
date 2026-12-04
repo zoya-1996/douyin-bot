@@ -1,6 +1,7 @@
 package com.livehelper.app.data
 
 import android.content.Context
+import com.livehelper.app.core.LiveAudio
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,11 @@ class AppGraph private constructor(context: Context) {
     val stats = StatsStore(context, ioScope)
     val events = EventLog(context, ioScope)
     val runtime = Runtime()
+    val audio = LiveAudio()
+
+    /** 用户从本应用跳去开无障碍的时间（elapsedRealtime），服务连上后据此自动回到本应用。 */
+    @Volatile
+    var awaitingServiceSince: Long = 0L
 
     companion object {
         @Volatile

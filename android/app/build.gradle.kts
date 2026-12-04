@@ -14,8 +14,8 @@ android {
         applicationId = "com.livehelper.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 15
+        versionName = "1.7.0"
     }
 
     buildTypes {
@@ -51,4 +51,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // 单元测试跑在电脑的 JVM 上，那里的 android.jar 只有空壳，org.json 需要一份真的实现
+    testImplementation("org.json:json:20240303")
 }

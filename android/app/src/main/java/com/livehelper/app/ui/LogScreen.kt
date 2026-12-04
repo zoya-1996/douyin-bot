@@ -1,18 +1,15 @@
 package com.livehelper.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -24,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -36,6 +32,7 @@ import com.livehelper.app.data.LogEvent
 import com.livehelper.app.ui.components.CardBox
 import com.livehelper.app.ui.components.CardDivider
 import com.livehelper.app.ui.components.ChatIcon
+import com.livehelper.app.ui.components.ChoiceChip
 import com.livehelper.app.ui.components.HeartIcon
 import com.livehelper.app.ui.components.InfoIcon
 import com.livehelper.app.ui.components.PageHead
@@ -72,7 +69,7 @@ fun LogScreen(viewModel: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (option in LogFilter.entries) {
-                FilterChip(option.label, selected = option == filter, modifier = Modifier.weight(1f)) {
+                ChoiceChip(option.label, selected = option == filter, modifier = Modifier.weight(1f)) {
                     viewModel.logFilter = option
                 }
             }
@@ -133,23 +130,6 @@ private fun TotalCard(label: String, value: Int, unit: String, fill: Color, ink:
                     .alignByBaseline(),
             )
         }
-    }
-}
-
-@Composable
-private fun FilterChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    val active = Color(0xFF46395D)
-    Box(
-        modifier
-            .heightIn(min = 36.dp)
-            .clip(shape)
-            .background(if (selected) active else Color.White)
-            .border(1.dp, if (selected) active else Palette.Line, shape)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, fontSize = 12.sp, color = if (selected) Color.White else Palette.Ink)
     }
 }
 

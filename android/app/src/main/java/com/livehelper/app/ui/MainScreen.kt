@@ -68,7 +68,7 @@ fun MainScreen(viewModel: MainViewModel) {
         ) {
             when (tab) {
                 Tab.DESK -> DeskScreen(viewModel, onOpenTab = { tab = it })
-                Tab.PLAN -> PlanScreen(viewModel)
+                Tab.PLAN -> PlanScreen(viewModel, onOpenTab = { tab = it })
                 Tab.LOG -> LogScreen(viewModel)
             }
         }
