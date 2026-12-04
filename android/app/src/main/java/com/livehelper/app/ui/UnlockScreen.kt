@@ -1,6 +1,7 @@
 package com.livehelper.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -30,7 +32,6 @@ import com.livehelper.app.ui.components.Caption
 import com.livehelper.app.ui.components.CardBox
 import com.livehelper.app.ui.components.LhTextField
 import com.livehelper.app.ui.components.PrimaryButton
-import com.livehelper.app.ui.components.SecondaryButton
 import com.livehelper.app.ui.components.TextLink
 import com.livehelper.app.ui.theme.Palette
 
@@ -58,10 +59,10 @@ fun UnlockScreen(viewModel: MainViewModel) {
             )
         }
 
-        // 本机设备号：用户发给管理者，换取绑定这台手机的密钥
+        // ① 本机设备号：用户发给管理者，换取绑定这台手机的密钥
         CardBox {
             Column(Modifier.padding(14.dp)) {
-                Caption("本机设备号")
+                Caption("① 本机设备号")
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -87,33 +88,40 @@ fun UnlockScreen(viewModel: MainViewModel) {
             }
         }
 
-        LhTextField(
-            modifier = Modifier.padding(top = 16.dp),
-            value = input,
-            onValueChange = {
-                input = it
-                viewModel.clearUnlockNotice()
-            },
-            placeholder = "把授权密钥粘贴到这里",
-            minHeight = 86.dp,
-            fontSize = 13.sp,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        )
-
-        val notice = viewModel.unlockNotice
-        if (notice != null) {
-            Caption(notice, modifier = Modifier.padding(top = 10.dp, start = 2.dp), color = Palette.Purple)
-        }
-
-        SecondaryButton(
-            "粘贴",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp),
-        ) {
-            clipboard.getText()?.text?.let {
-                input = it
-                viewModel.clearUnlockNotice()
+        // ② 授权密钥：输入框放白卡片里、带描边，并配一个明显的「粘贴」按钮
+        CardBox(Modifier.padding(top = 12.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Caption("② 粘贴授权密钥")
+                    TextLink("从剪贴板粘贴", onClick = {
+                        clipboard.getText()?.text?.let {
+                            input = it
+                            viewModel.clearUnlockNotice()
+                        }
+                    })
+                }
+                LhTextField(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .border(1.5.dp, Palette.Line, RoundedCornerShape(9.dp)),
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        viewModel.clearUnlockNotice()
+                    },
+                    placeholder = "点右上角「从剪贴板粘贴」，或在此输入密钥",
+                    minHeight = 92.dp,
+                    fontSize = 13.sp,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                )
+                val notice = viewModel.unlockNotice
+                if (notice != null) {
+                    Caption(notice, modifier = Modifier.padding(top = 8.dp), color = Palette.Purple)
+                }
             }
         }
 
@@ -121,14 +129,16 @@ fun UnlockScreen(viewModel: MainViewModel) {
             "进入",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp),
+                .padding(top = 14.dp),
         ) {
             viewModel.submitKey(input)
         }
 
         Caption(
-            "密钥请自行妥善保管。换手机或重装后需要重新输入，没有密钥请联系提供方。",
-            modifier = Modifier.padding(top = 20.dp, bottom = 24.dp),
+            "每个密钥只绑定一台设备，仅限本机使用，请勿分享给他人（发给别人也用不了）。" +
+                "换手机或恢复出厂设置后需重新获取；重装、升级无需更换。",
+            modifier = Modifier.padding(top = 16.dp, bottom = 24.dp),
+            color = Palette.Ink,
         )
     }
 }
